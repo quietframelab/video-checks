@@ -22,6 +22,9 @@ class Clips(unittest.TestCase):
         cls.make("loop.mkv", wave, 96)
         cls.make("cut.mkv", wave, 70)
         cls.make("doubled.mkv", wave, 97)  # last frame equals the first
+        # a still picture with a small block that creeps right and snaps back: only one quarter changes
+        cls.make("corner.mkv", "geq=lum='if(between(X,4+N,13+N)*between(Y,10,19),255,60)':cb=128:cr=128", 96)
+        cls.make("pan.mkv", "geq=lum='128+100*sin(2*PI*(X/40+N/12))':cb=128:cr=128", 48)  # fast, steady, loops
         cls.make("still.mkv", "geq=lum=128:cb=128:cr=128", 48)
         cls.make("noise.mkv", "geq=lum='random(1)*255':cb=128:cr=128", 48)
         cls.make("clean.mkv", "geq=lum='60+X/3':cb=128:cr=128", 24)
@@ -69,6 +72,16 @@ class Clips(unittest.TestCase):
     def test_a_doubled_frame_is_a_hitch(self):
         self.assertEqual(self.loop("doubled.mkv")[1]["verdict"], "hitch")
 
+    def test_a_jump_in_one_corner_is_found(self):
+        code, r = self.loop("corner.mkv")
+        self.assertEqual((code, r["verdict"]), (1, "jump"))
+        self.assertIn("top_left", r["jump_in"])
+        self.assertIsNone(r["quarters"]["bottom_right"])
+
+    def test_the_doubled_frame_flag(self):
+        self.assertTrue(self.loop("doubled.mkv")[1]["doubled_frame"])
+        self.assertFalse(self.loop("loop.mkv")[1]["doubled_frame"])
+
     def test_still_and_noise_are_not_called_clean(self):
         self.assertEqual(self.loop("still.mkv")[1]["verdict"], "no_motion")
         self.assertEqual(self.loop("noise.mkv")[1]["verdict"], "not_testable")
@@ -97,7 +110,37 @@ class Clips(unittest.TestCase):
         every = self.grain("good.avi", "clean.mkv", "master.mkv", "--stride", "1")[1]["grain_kept_percent"]
         self.assertAlmostEqual(self.grain("good.avi")[1]["grain_kept_percent"], every, delta=1.5)
 
+    def test_fast_steady_motion_is_not_called_noise(self):
+        self.assertEqual(self.loop("pan.mkv")[1]["verdict"], "no_jump_found")
+
+    def test_rotation_flags_and_non_ascii_names(self):
+        for name in ("clean", "master"):  # stored sideways with a rotation flag, like phone video
+            self.run_ffmpeg("-i", self.dir / (name + ".mkv"), "-vf", "transpose=1", "-c:v", "libx264", "-qp", "0",
+                            self.dir / (name + "_side.mp4"))
+            self.run_ffmpeg("-display_rotation", "90", "-i", self.dir / (name + "_side.mp4"), "-c", "copy",
+                            self.dir / (name + "_flag.mp4"))
+        self.run_ffmpeg("-i", self.dir / "master_flag.mp4", "-c:v", "libx264", "-qp", "0", self.dir / "baked.mp4")
+        code, r = self.grain("baked.mp4", "clean_flag.mp4", "master_flag.mp4")
+        self.assertEqual(code, 0, r)
+        self.assertGreater(r["grain_kept_percent"], 95)
+        bad = self.dir / "\u0141 \u58de\u6a94.mp4"
+        bad.write_bytes(b"not a video")
+        code, r = self.cli("loop", bad)
+        self.assertEqual(code, 2)
+        self.assertIn(bad.name, r["error"])
+
     # ---- errors ----
+    def test_bad_arguments_are_errors_in_json_too(self):
+        loop = ("loop", self.dir / "loop.mkv", "--threshold")
+        for args in (loop + ("nan",), loop + ("inf",), loop + ("0",), loop + ("abc",)):
+            code, r = self.cli(*args)
+            self.assertEqual(code, 2, r)
+            self.assertIn("error", r)
+        for stride in ("2.5", "100000"):
+            code, r = self.grain("good.avi", "clean.mkv", "master.mkv", "--stride", stride)
+            self.assertEqual(code, 2, r)
+            self.assertNotIn("identical", r["error"])
+
     def test_errors_are_reported_not_guessed(self):
         self.make("small.mkv", "geq=lum=128:cb=128:cr=128", 24, "160x90")
         self.make("short.mkv", "geq=lum=128:cb=128:cr=128", 12)

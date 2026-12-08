@@ -22,21 +22,25 @@ python videocheck.py loop my_loop.mp4
 python videocheck.py loop my_loop.mp4 --json
 ```
 
-It plays the file twice in a row, measures the average brightness change between neighbouring frames, and compares the step from the last frame to the first with the six steps on each side of it.
+It plays the file twice in a row, measures the average brightness change between neighbouring frames, and compares the step from the last frame to the first with the six steps on each side of it. It does this for the whole picture and again for each quarter, so a jump in one corner is not averaged away.
 
 | `verdict` | Meaning | Exit code |
 |---|---|---|
-| `jump` | the seam step is more than 2× its neighbours | 1 |
-| `hitch` | the seam step is under a quarter of its neighbours (for example a doubled frame) | 1 |
+| `jump` | in the whole picture or in one quarter, the seam step is more than 2× its neighbours | 1 |
+| `hitch` | the seam step is under 0.2× its neighbours: the last frame is probably a copy of the first | 1 |
 | `no_jump_found` | the seam step is about the size of its neighbours | 0 |
 | `no_motion` | nothing moves around the seam | 0 |
-| `not_testable` | random grain or noise: a good loop and a cut one look the same to this check | 0 |
+| `not_testable` | random grain or noise (frames two apart differ as much as neighbours): a good loop and a cut one look the same to this check | 0 |
 
 An error exits with code 2. Read `verdict`, not only the exit code: 0 also covers "could not tell".
 
-The limit of 2× comes from trying a few loops. It is not a standard; change it with `--threshold`.
+The limit of 2× comes from trying a few loops. It is not a standard; change it with `--threshold` (1 or more).
 
-**`no_jump_found` is not proof.** Only the average over the whole picture is compared, so a small object that jumps can be missed. In our own tests, a dust-and-scratches loop that had been cut short on purpose still scored 0.8×.
+The JSON also has `seam_vs_neighbours` (whole picture), `quarters` (one ratio each, `null` where nothing moves), `jump_in` (which of those crossed the limit) and `doubled_frame`.
+
+It reads every frame twice and is not fast: a 10-second 1080p loop took between 16 and 70 seconds on our test machine.
+
+**`no_jump_found` is not proof.** Only average brightness change is compared, so a small object that jumps can still be missed. In our own tests, a dust-and-scratches loop that had been cut short on purpose still scored 0.8×.
 
 ## Grain left after an export
 
@@ -49,7 +53,7 @@ python videocheck.py grain --clean clean.mov --master with_grain.mov --export up
 - `--master`: the same edit with grain on.
 - `--export`: the file you want to judge.
 
-Export `--clean` and `--master` with the same lossless or very high quality setting. All three need the same frame size and the same frames in the same order; shifted by one frame, the result drops to about zero.
+Export `--clean` and `--master` with the same lossless or very high quality setting. All three need the same frame size (as displayed, after any rotation flag) and the same frames in the same order; shifted by one frame, the result drops to about zero.
 
 | Field | Meaning |
 |---|---|
